@@ -1,0 +1,17 @@
+{
+  "name": "Board Game Shelf",
+  "short_name": "Game Shelf",
+  "description": "Your personal board game collection and game-night companion.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f3eb",
+  "theme_color": "#f6f3eb",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

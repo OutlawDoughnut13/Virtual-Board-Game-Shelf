@@ -1,0 +1,649 @@
+(function () {
+  "use strict";
+
+  const COLLECTION_KEY = "board-game-shelf.collection.v1";
+  const SCORES_KEY = "board-game-shelf.scores.v1";
+  const RESULTS_KEY = "board-game-shelf.results.v1";
+  const initialGames = Array.isArray(window.BOARD_GAME_SHELF_GAMES) ? window.BOARD_GAME_SHELF_GAMES : [];
+  const artwork = Array.isArray(window.BOARD_GAME_SHELF_ART) ? window.BOARD_GAME_SHELF_ART : [];
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+  const state = {
+    games: loadCollection(),
+    players: loadPlayers(),
+    results: loadResults(),
+    visibleGames: [],
+    wheelGames: [],
+    wheelRotation: 0,
+    spinning: false,
+    spinTimer: 0,
+    toastTimer: 0
+  };
+
+  function loadCollection() {
+    try {
+      const saved = localStorage.getItem(COLLECTION_KEY);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+        throw new Error("Saved collection is not a list.");
+      }
+    } catch (error) {
+      console.error("Could not load the saved collection.", error);
+      showToast("Saved collection could not be read. Showing the included spreadsheet.");
+    }
+    return initialGames;
+  }
+
+  function loadPlayers() {
+    try {
+      const saved = localStorage.getItem(SCORES_KEY);
+      if (saved === null) return [];
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+      throw new Error("Saved players are not a list.");
+    } catch (error) {
+      console.error("Could not load saved scores.", error);
+      showToast("Saved scores could not be read.");
+      return [];
+    }
+  }
+
+  function loadResults() {
+    try {
+      const saved = localStorage.getItem(RESULTS_KEY);
+      if (saved === null) return [];
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed) || !parsed.every((result) =>
+        result
+        && typeof result.gameName === "string"
+        && (result.winnerId === null || typeof result.winnerId === "string")
+        && (result.winnerName === null || typeof result.winnerName === "string")
+      )) {
+        throw new Error("Saved game results are not valid.");
+      }
+      return parsed;
+    } catch (error) {
+      console.error("Could not load saved game results.", error);
+      showToast("Saved game stats could not be read.");
+      return [];
+    }
+  }
+
+  function persistCollection() {
+    try {
+      localStorage.setItem(COLLECTION_KEY, JSON.stringify(state.games));
+    } catch (error) {
+      console.error("Could not save the collection.", error);
+      showToast("Could not save the collection on this device.");
+    }
+  }
+
+  function persistPlayers() {
+    try {
+      localStorage.setItem(SCORES_KEY, JSON.stringify(state.players));
+    } catch (error) {
+      console.error("Could not save scores.", error);
+      showToast("Could not save scores on this device.");
+    }
+  }
+
+  function persistResults() {
+    try {
+      localStorage.setItem(RESULTS_KEY, JSON.stringify(state.results));
+      return true;
+    } catch (error) {
+      console.error("Could not save game results.", error);
+      showToast("Could not save game stats on this device.");
+      return false;
+    }
+  }
+
+  function showToast(message) {
+    const toast = $("#toast");
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.add("show");
+    window.clearTimeout(state.toastTimer);
+    state.toastTimer = window.setTimeout(() => toast.classList.remove("show"), 3300);
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    })[character]);
+  }
+
+  function normalize(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word && !["the", "a", "an"].includes(word))
+      .join(" ");
+  }
+
+  function findArtwork(gameName) {
+    const name = normalize(gameName);
+    let best = null;
+    let bestScore = 0;
+    for (const item of artwork) {
+      const fileName = item.name.replace(/\.[^.]+$/, "");
+      const normalizedFile = normalize(fileName);
+      let score = normalizedFile === name ? 100 : 0;
+      if (score === 0) {
+        const nameWords = name.split(" ");
+        const fileWords = normalizedFile.split(" ");
+        const common = nameWords.filter((word) => fileWords.includes(word)).length;
+        const ratio = common / Math.max(nameWords.length, fileWords.length);
+        const prefix = nameWords[0] === fileWords[0] ? 0.08 : 0;
+        score = ratio + prefix;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return bestScore >= 0.66 ? best : null;
+  }
+
+  function formatRange(min, max, suffix) {
+    const lower = Number(min);
+    const upper = Number(max);
+    const hasLower = Number.isFinite(lower) && lower > 0;
+    const hasUpper = Number.isFinite(upper) && upper > 0;
+    if (!hasLower && !hasUpper) return "Not listed";
+    if (!hasLower) return `Up to ${upper}${suffix}`;
+    if (!hasUpper || lower === upper) return `${lower}${suffix}`;
+    return `${lower}–${upper}${suffix}`;
+  }
+
+  function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let cell = "";
+    let quoted = false;
+    const source = text.replace(/^\uFEFF/, "");
+    for (let index = 0; index < source.length; index += 1) {
+      const character = source[index];
+      if (quoted) {
+        if (character === "\"" && source[index + 1] === "\"") {
+          cell += "\"";
+          index += 1;
+        } else if (character === "\"") {
+          quoted = false;
+        } else {
+          cell += character;
+        }
+      } else if (character === "\"" && cell.length === 0) {
+        quoted = true;
+      } else if (character === ",") {
+        row.push(cell);
+        cell = "";
+      } else if (character === "\n" || character === "\r") {
+        if (character === "\r" && source[index + 1] === "\n") index += 1;
+        row.push(cell);
+        if (row.some((value) => value.trim() !== "")) rows.push(row);
+        row = [];
+        cell = "";
+      } else {
+        cell += character;
+      }
+    }
+    if (quoted) throw new Error("The CSV has an unclosed quoted field.");
+    if (cell.length > 0 || row.length > 0) {
+      row.push(cell);
+      if (row.some((value) => value.trim() !== "")) rows.push(row);
+    }
+    if (rows.length < 2) throw new Error("The spreadsheet must contain a header and at least one game.");
+
+    const headers = rows[0].map((header) => header.trim().toLowerCase());
+    const column = (aliases) => headers.findIndex((header) => aliases.includes(header));
+    const indices = {
+      name: column(["game name", "name", "title"]),
+      playersMin: column(["players from", "minimum players", "players min"]),
+      playersMax: column(["players up to", "maximum players", "players max"]),
+      boxTimeMin: column(["box play time from (minutes)", "box play time from", "play time from (minutes)"]),
+      boxTimeMax: column(["box play time up to (minutes)", "box play time up to", "play time up to (minutes)"]),
+      actualTimeMin: column(["actual play time from (minutes)", "actual play time from"]),
+      actualTimeMax: column(["actual play time up to (minutes)", "actual play time up to"]),
+      complexity: column(["complexity", "weight"]),
+      description: column(["description"]),
+      notes: column(["your notes", "notes"])
+    };
+    if (indices.name < 0) throw new Error('Could not find a "Game Name" column.');
+
+    const numberAt = (values, index) => {
+      if (index < 0 || !values[index] || !values[index].trim()) return null;
+      const value = Number(values[index]);
+      return Number.isFinite(value) ? value : null;
+    };
+    const games = rows.slice(1).map((values) => {
+      const field = (index) => index < 0 ? "" : (values[index] || "").trim();
+      const title = field(indices.name);
+      if (!title) return null;
+      const actualMin = numberAt(values, indices.actualTimeMin);
+      const actualMax = numberAt(values, indices.actualTimeMax);
+      return {
+        name: title,
+        playersMin: numberAt(values, indices.playersMin),
+        playersMax: numberAt(values, indices.playersMax),
+        playTimeMin: actualMin || numberAt(values, indices.boxTimeMin),
+        playTimeMax: actualMax || numberAt(values, indices.boxTimeMax),
+        complexity: numberAt(values, indices.complexity),
+        description: field(indices.description),
+        notes: field(indices.notes)
+      };
+    }).filter(Boolean);
+    if (!games.length) throw new Error("No games with a name were found in the spreadsheet.");
+    return games;
+  }
+
+  function activateView(viewName) {
+    $$(".tab").forEach((tab) => {
+      const active = tab.dataset.view === viewName;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-current", active ? "page" : "false");
+    });
+    $$(".view").forEach((view) => {
+      const active = view.id === `view-${viewName}`;
+      view.classList.toggle("active", active);
+      view.hidden = !active;
+    });
+    if (viewName === "wheel") renderWheel();
+    if (viewName === "scores") renderScores();
+  }
+
+  function gameCard(game) {
+    const cover = findArtwork(game.name);
+    const imageMarkup = cover
+      ? `<img loading="lazy" src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
+      : `<div class="cover-fallback">${escapeHtml(game.name)}</div>`;
+    return `<article class="game-card" tabindex="0" role="button" data-game="${escapeHtml(game.name)}" aria-label="View details for ${escapeHtml(game.name)}">
+      <div class="cover-wrap">${imageMarkup}</div>
+      <h3 class="game-name">${escapeHtml(game.name)}</h3>
+      <p class="game-meta">${escapeHtml(formatRange(game.playersMin, game.playersMax, " players"))} · ${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</p>
+    </article>`;
+  }
+
+  function layoutGameCard(card, ratio) {
+    const grid = $("#game-shelves");
+    const gridStyle = window.getComputedStyle(grid);
+    const columnCount = Number(gridStyle.getPropertyValue("--masonry-columns")) || 18;
+    const baseSpan = Number(gridStyle.getPropertyValue("--tile-base-span")) || 3;
+    const span = ratio < 0.82 ? baseSpan : ratio < 1.25 ? baseSpan + 1 : ratio < 1.65 ? baseSpan + 2 : baseSpan + 3;
+    const previousSpan = Number(card.dataset.tileSpan);
+    card.dataset.tileSpan = String(span);
+    card.style.gridColumnEnd = `span ${span}`;
+    const cover = card.querySelector(".cover-wrap");
+    cover.style.aspectRatio = String(ratio);
+    return previousSpan !== span;
+  }
+
+  function reflowShelves() {
+    const grid = $("#game-shelves");
+    const columnCount = Number(window.getComputedStyle(grid).getPropertyValue("--masonry-columns")) || 18;
+    const cards = Array.from(grid.querySelectorAll(".game-card"));
+    const shelves = [];
+    let shelf = [];
+    let remainingColumns = columnCount;
+    cards.forEach((card) => {
+      const span = Number(card.dataset.tileSpan) || 1;
+      if (shelf.length > 0 && span > remainingColumns) {
+        shelves.push(shelf);
+        shelf = [];
+        remainingColumns = columnCount;
+      }
+      shelf.push(card);
+      remainingColumns -= span;
+    });
+    if (shelf.length > 0) shelves.push(shelf);
+
+    grid.replaceChildren();
+    shelves.forEach((cardsOnShelf) => {
+      const shelfRow = document.createElement("div");
+      shelfRow.className = "game-shelf-row";
+      cardsOnShelf.forEach((card) => shelfRow.appendChild(card));
+      const rail = document.createElement("div");
+      rail.className = "shelf-rail";
+      rail.setAttribute("aria-hidden", "true");
+      shelfRow.appendChild(rail);
+      grid.appendChild(shelfRow);
+    });
+  }
+
+  let shelfReflowFrame = 0;
+  function scheduleShelfReflow() {
+    if (shelfReflowFrame) return;
+    shelfReflowFrame = window.requestAnimationFrame(() => {
+      shelfReflowFrame = 0;
+      reflowShelves();
+    });
+  }
+
+  function renderCollection() {
+    const query = normalize($("#search-input").value);
+    const sortBy = $("#sort-select").value;
+    const filtered = state.games.filter((game) => !query || normalize(`${game.name} ${game.description} ${game.notes}`).includes(query));
+    filtered.sort((left, right) => {
+      if (sortBy === "players") return (left.playersMin || 0) - (right.playersMin || 0) || left.name.localeCompare(right.name);
+      if (sortBy === "time") return (left.playTimeMax || Infinity) - (right.playTimeMax || Infinity) || left.name.localeCompare(right.name);
+      if (sortBy === "complexity") return (left.complexity || Infinity) - (right.complexity || Infinity) || left.name.localeCompare(right.name);
+      return left.name.localeCompare(right.name);
+    });
+    state.visibleGames = filtered;
+    $("#game-shelves").innerHTML = filtered.map(gameCard).join("");
+    $("#empty-state").hidden = filtered.length !== 0;
+    $("#result-count").textContent = `${filtered.length} ${filtered.length === 1 ? "GAME" : "GAMES"}`;
+    $("#total-count").textContent = state.games.length;
+    $("#solo-count").textContent = state.games.filter((game) => game.playersMin === 1).length;
+    $("#quick-count").textContent = state.games.filter((game) => game.playTimeMax > 0 && game.playTimeMax < 30).length;
+    $("#sync-caption").textContent = `${state.games.length} games loaded`;
+    const cards = $$("#game-shelves .game-card");
+    cards.forEach((card) => layoutGameCard(card, 0.78));
+    reflowShelves();
+    cards.forEach((card) => {
+      const open = () => showGame(state.games.find((game) => game.name === card.dataset.game));
+      card.addEventListener("click", open);
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      });
+      const image = card.querySelector("img");
+      const applyImageLayout = () => {
+        const ratio = image && image.naturalWidth && image.naturalHeight
+          ? image.naturalWidth / image.naturalHeight
+          : 0.78;
+        if (layoutGameCard(card, ratio)) scheduleShelfReflow();
+      };
+      if (image) {
+        image.addEventListener("load", applyImageLayout, { once: true });
+        if (image.complete && image.naturalWidth > 0) applyImageLayout();
+        else layoutGameCard(card, 0.78);
+      } else {
+        layoutGameCard(card, 0.78);
+      }
+    });
+  }
+
+  let resizeFrame = 0;
+  window.addEventListener("resize", () => {
+    window.cancelAnimationFrame(resizeFrame);
+    resizeFrame = window.requestAnimationFrame(() => {
+      $$("#game-shelves .game-card").forEach((card) => {
+        const image = card.querySelector("img");
+        const ratio = image && image.naturalWidth && image.naturalHeight
+          ? image.naturalWidth / image.naturalHeight
+          : 0.78;
+        layoutGameCard(card, ratio);
+      });
+      reflowShelves();
+    });
+  });
+
+  function showGame(game) {
+    if (!game) return;
+    const cover = findArtwork(game.name);
+    const coverMarkup = cover
+      ? `<img src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
+      : `<div class="cover-fallback">${escapeHtml(game.name)}</div>`;
+    $("#dialog-content").innerHTML = `<div class="dialog-layout">
+      <div class="dialog-cover">${coverMarkup}</div>
+      <div class="dialog-details">
+        <p class="eyebrow">ON YOUR SHELF</p>
+        <h2 id="dialog-game-title">${escapeHtml(game.name)}</h2>
+        <p id="dialog-game-description" class="description">${escapeHtml(game.description || "No description has been added yet.")}</p>
+        <div class="detail-grid">
+          <div class="detail"><span>PLAYERS</span><strong>${escapeHtml(formatRange(game.playersMin, game.playersMax, ""))}</strong></div>
+          <div class="detail"><span>PLAY TIME</span><strong>${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</strong></div>
+          <div class="detail"><span>COMPLEXITY</span><strong>${game.complexity == null ? "Not listed" : `${escapeHtml(game.complexity)} / 5`}</strong></div>
+        </div>
+        ${game.notes ? `<div class="notes-block"><span class="eyebrow">YOUR NOTES</span><p>${escapeHtml(game.notes)}</p></div>` : ""}
+      </div>
+    </div>`;
+    $("#game-dialog").showModal();
+  }
+
+  function readNumber(id) {
+    const value = $(`#${id}`).value.trim();
+    if (!value) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function renderWheel() {
+    const minPlayers = readNumber("players-min");
+    const maxPlayers = readNumber("players-max");
+    const maxTime = readNumber("time-max");
+    const maxComplexity = readNumber("complexity-max");
+    state.wheelGames = state.games.filter((game) => {
+      if (minPlayers !== null && game.playersMax !== null && game.playersMax < minPlayers) return false;
+      if (maxPlayers !== null && game.playersMin !== null && game.playersMin > maxPlayers) return false;
+      const longestPlayTime = game.playTimeMax !== null ? game.playTimeMax : game.playTimeMin;
+      if (maxTime !== null && longestPlayTime !== null && longestPlayTime > maxTime) return false;
+      if (maxComplexity !== null && game.complexity !== null && game.complexity > maxComplexity) return false;
+      return true;
+    });
+    $("#wheel-count").textContent = state.wheelGames.length;
+    $("#wheel-empty").hidden = state.wheelGames.length > 0;
+    $("#spin-button").disabled = state.wheelGames.length === 0 || state.spinning;
+    const disk = $("#wheel-disk");
+    if (state.wheelGames.length > 0) {
+      const slice = 360 / state.wheelGames.length;
+      const colors = ["#76866c", "#c98561", "#d4b37b", "#586d5b", "#bf9a76", "#8d795c", "#748d84", "#ba7051"];
+      const stops = state.wheelGames.map((_, index) => `${colors[index % colors.length]} ${index * slice}deg ${(index + 1) * slice}deg`);
+      disk.style.background = `conic-gradient(${stops.join(",")})`;
+      disk.classList.remove("empty");
+    } else {
+      disk.style.background = "";
+    }
+  }
+
+  function spinWheel() {
+    if (state.spinning || state.wheelGames.length === 0) return;
+    const selected = Math.floor(Math.random() * state.wheelGames.length);
+    const slice = 360 / state.wheelGames.length;
+    const targetAngle = 360 - (selected * slice + slice / 2);
+    const currentAngle = ((state.wheelRotation % 360) + 360) % 360;
+    const alignment = (targetAngle - currentAngle + 360) % 360;
+    const target = state.wheelRotation + 360 * 5 + alignment;
+    const disk = $("#wheel-disk");
+    const button = $("#spin-button");
+    state.spinning = true;
+    state.resultGame = state.wheelGames[selected];
+    button.disabled = true;
+    $("#wheel-status").textContent = "THE FATES ARE DECIDING";
+    $("#wheel-result").classList.remove("winner");
+    $("#wheel-result-title").textContent = "What are we playing?";
+    state.wheelRotation = target;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        disk.style.transform = `rotate(${target}deg)`;
+      });
+    });
+    window.clearTimeout(state.spinTimer);
+    state.spinTimer = window.setTimeout(() => {
+      state.spinning = false;
+      button.disabled = false;
+      $("#wheel-status").textContent = "THE CHOICE IS MADE";
+      $("#wheel-result").classList.add("winner");
+      $("#wheel-result-title").textContent = state.resultGame.name;
+      button.blur();
+    }, 4650);
+  }
+
+  function renderScores() {
+    const selectedGame = $("#result-game").value;
+    const selectedWinner = $("#result-winner").value;
+    const games = [...state.games].sort((a, b) => a.name.localeCompare(b.name));
+    $("#result-game").innerHTML = `<option value="">Choose a game…</option>${games.map((game) =>
+      `<option value="${escapeHtml(game.name)}">${escapeHtml(game.name)}</option>`
+    ).join("")}`;
+    $("#result-game").value = games.some((game) => game.name === selectedGame) ? selectedGame : "";
+    $("#result-winner").innerHTML = `<option value="">No winner recorded</option>${state.players
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.name)}</option>`)
+      .join("")}`;
+    $("#result-winner").value = state.players.some((player) => player.id === selectedWinner) ? selectedWinner : "";
+
+    const totalWins = (player) => {
+      const savedWins = Number.isFinite(Number(player.legacyWins)) ? Number(player.legacyWins) : Number(player.wins) || 0;
+      return savedWins + state.results.filter((result) => result.winnerId === player.id).length;
+    };
+    const ranked = [...state.players].sort((a, b) => totalWins(b) - totalWins(a) || a.name.localeCompare(b.name));
+    $("#scores-empty").hidden = ranked.length > 0;
+    $("#leaderboard").innerHTML = ranked.map((player, index) => `<div class="player-row">
+      <span class="player-rank">${String(index + 1).padStart(2, "0")}</span>
+      <span class="player-name">${escapeHtml(player.name)}</span>
+      <span class="win-count"><strong>${totalWins(player)}</strong><span>${totalWins(player) === 1 ? "WIN" : "WINS"}</span></span>
+      <span class="score-actions">
+        <button class="remove-player" type="button" data-player="${escapeHtml(player.id)}" aria-label="Remove ${escapeHtml(player.name)}">×</button>
+      </span>
+    </div>`).join("");
+    $$("#leaderboard button").forEach((button) => {
+      button.addEventListener("click", () => removePlayer(button.dataset.player));
+    });
+
+    const statsByGame = new Map();
+    state.results.forEach((result) => {
+      if (!statsByGame.has(result.gameName)) {
+        statsByGame.set(result.gameName, { plays: 0, wins: new Map() });
+      }
+      const stats = statsByGame.get(result.gameName);
+      stats.plays += 1;
+      if (result.winnerName) {
+        const winnerKey = result.winnerId || `name:${result.winnerName}`;
+        const winner = stats.wins.get(winnerKey) || { name: result.winnerName, wins: 0 };
+        winner.wins += 1;
+        stats.wins.set(winnerKey, winner);
+      }
+    });
+    const gameStats = [...statsByGame.entries()].sort((a, b) => b[1].plays - a[1].plays || a[0].localeCompare(b[0]));
+    $("#recorded-play-count").textContent = state.results.length;
+    $("#game-stats-empty").hidden = gameStats.length > 0;
+    $("#game-stats").innerHTML = gameStats.map(([gameName, stats]) => {
+      const winners = [...stats.wins.values()].sort((a, b) => b.wins - a.wins || a.name.localeCompare(b.name));
+      const winnerMarkup = winners.length
+        ? winners.map((winner) => `<span class="winner-chip">${escapeHtml(winner.name)} <b>${winner.wins}</b></span>`).join("")
+        : `<span class="no-winner">No winner recorded</span>`;
+      return `<div class="game-stat-row">
+        <span class="game-stat-name">${escapeHtml(gameName)}</span>
+        <span class="game-stat-plays"><strong>${stats.plays}</strong><small>${stats.plays === 1 ? "PLAY" : "PLAYS"}</small></span>
+        <div class="game-winner-list">${winnerMarkup}</div>
+      </div>`;
+    }).join("");
+  }
+
+  function removePlayer(id) {
+    const player = state.players.find((item) => item.id === id);
+    if (!player) return;
+    state.players = state.players.filter((item) => item.id !== id);
+    persistPlayers();
+    renderScores();
+  }
+
+  function isValidGameList(games) {
+    return Array.isArray(games) && games.length > 0 && games.every((game) => game && typeof game.name === "string" && game.name.length > 0);
+  }
+
+  async function importCsv(file) {
+    if (!file) return;
+    try {
+      const games = parseCsv(await file.text());
+      if (!isValidGameList(games)) throw new Error("The spreadsheet does not contain a valid game list.");
+      state.games = games;
+      persistCollection();
+      renderCollection();
+      renderWheel();
+      showToast(`Updated your shelf with ${games.length} games.`);
+    } catch (error) {
+      console.error("Could not import the spreadsheet.", error);
+      showToast(error instanceof Error ? error.message : "Could not import that spreadsheet.");
+    } finally {
+      $("#csv-input").value = "";
+    }
+  }
+
+  $$(".tab").forEach((tab) => tab.addEventListener("click", () => activateView(tab.dataset.view)));
+  $("#search-input").addEventListener("input", renderCollection);
+  $("#sort-select").addEventListener("change", renderCollection);
+  $("#import-button").addEventListener("click", () => $("#csv-input").click());
+  $("#csv-input").addEventListener("change", (event) => importCsv(event.target.files[0]));
+  $("#spin-button").addEventListener("click", spinWheel);
+  ["players-min", "players-max", "time-max", "complexity-max"].forEach((id) => {
+    $(`#${id}`).addEventListener("input", renderWheel);
+    $(`#${id}`).addEventListener("change", renderWheel);
+  });
+  $("#clear-filters").addEventListener("click", () => {
+    ["players-min", "players-max", "time-max", "complexity-max"].forEach((id) => { $(`#${id}`).value = ""; });
+    renderWheel();
+  });
+  $("#player-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = $("#player-name").value.trim();
+    if (!name) return;
+    if (state.players.some((player) => player.name.toLowerCase() === name.toLowerCase())) {
+      showToast("That player is already on the scoreboard.");
+      return;
+    }
+    state.players.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, wins: 0 });
+    persistPlayers();
+    renderScores();
+    event.currentTarget.reset();
+    $("#player-name").focus();
+  });
+  $("#result-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const game = state.games.find((item) => item.name === $("#result-game").value);
+    if (!game) {
+      showToast("Choose a game to record.");
+      return;
+    }
+    const winnerId = $("#result-winner").value;
+    const winner = winnerId ? state.players.find((player) => player.id === winnerId) : null;
+    if (winnerId && !winner) {
+      showToast("Choose a player on the scoreboard, or leave winner blank.");
+      return;
+    }
+    const result = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      gameName: game.name,
+      winnerId: winner ? winner.id : null,
+      winnerName: winner ? winner.name : null,
+      recordedAt: new Date().toISOString()
+    };
+    state.results.push(result);
+    if (!persistResults()) {
+      state.results.pop();
+      return;
+    }
+    event.currentTarget.reset();
+    renderScores();
+    showToast(winner ? `Recorded ${winner.name}'s win in ${game.name}.` : `Recorded a play of ${game.name}.`);
+  });
+  $("#game-dialog").addEventListener("click", (event) => {
+    if (event.target === $("#game-dialog")) $("#game-dialog").close();
+  });
+  $(".dialog-close").addEventListener("click", () => $("#game-dialog").close());
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $("#game-dialog").open) $("#game-dialog").close();
+  });
+
+  renderCollection();
+  renderWheel();
+  renderScores();
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./service-worker.js").catch((error) => {
+        console.warn("Offline app support could not be enabled.", error);
+      });
+    });
+  }
+}());

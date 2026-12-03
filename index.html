@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f6f3eb">
+    <meta name="description" content="Your personal board game collection, ready for the next game night.">
+    <title>Board Game Shelf</title>
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <aside class="launch-notice" id="file-launch-notice" role="status">
+      This app cannot run from a phone's Files preview. Host the complete project folder over HTTPS, then open its web address in Safari.
+    </aside>
+    <script>
+      if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+        document.getElementById("file-launch-notice").hidden = true;
+      }
+    </script>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Board Game Shelf home">
+          <span class="brand-mark" aria-hidden="true">B<span>G</span></span>
+          <span class="brand-name">BOARD GAME <b>SHELF</b></span>
+        </a>
+        <span class="topbar-note"><span class="live-dot"></span> YOUR GAME ROOM</span>
+      </header>
+
+      <main>
+        <nav class="tabs" aria-label="Main navigation">
+          <button class="tab active" type="button" data-view="shelf"><span aria-hidden="true">▤</span> Shelves</button>
+          <button class="tab" type="button" data-view="wheel"><span aria-hidden="true">◉</span> Pick a game</button>
+          <button class="tab" type="button" data-view="scores"><span aria-hidden="true">♜</span> Scoreboard</button>
+        </nav>
+
+        <section class="view active" id="view-shelf" aria-labelledby="shelf-title">
+          <div class="hero">
+            <div class="hero-copy">
+              <p class="eyebrow">A LITTLE LESS SCROLLING, A LOT MORE PLAYING</p>
+              <h1 id="shelf-title">Your shelf.<br><em>Your next adventure.</em></h1>
+              <p class="hero-description">A home for every game night favourite, new discovery, and “we should play that soon.”</p>
+              <div class="hero-actions">
+                <button class="button button-dark" id="import-button" type="button">↥ <span>Update from spreadsheet</span></button>
+                <span class="sync-caption" id="sync-caption">Collection ready</span>
+              </div>
+              <input id="csv-input" type="file" accept=".csv,text/csv" hidden>
+            </div>
+            <div class="hero-art" aria-hidden="true">
+              <div class="hero-sun"></div>
+              <div class="hero-box box-one"><span>THE<br>GOOD<br>GAME</span><i>✳</i></div>
+              <div class="hero-box box-two"><i>♟</i><span>GAME<br>NIGHT</span></div>
+              <div class="hero-box box-three"><span>PLAY<br>MORE</span><i>↗</i></div>
+              <span class="hero-sticker">PICK<br>YOUR<br>PLAYER</span>
+              <div class="hero-shelf shelf-one"></div>
+              <div class="hero-shelf shelf-two"></div>
+              <span class="hero-spark spark-one">✳</span>
+              <span class="hero-spark spark-two">✦</span>
+            </div>
+          </div>
+
+          <div class="collection-stats">
+            <div class="stat"><strong id="total-count">0</strong><span>GAMES ON YOUR SHELF</span></div>
+            <div class="stat"><strong id="solo-count">0</strong><span>SOLO-FRIENDLY</span></div>
+            <div class="stat"><strong id="quick-count">0</strong><span>UNDER 30 MIN</span></div>
+            <div class="stat stat-note"><span>TONIGHT’S PLAN</span><strong>Make it a game night.</strong></div>
+          </div>
+
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">THE COLLECTION</p>
+              <h2>Find your next favourite</h2>
+            </div>
+            <span class="result-count" id="result-count"></span>
+          </div>
+          <div class="shelf-tools">
+            <label class="search-box">
+              <span aria-hidden="true">⌕</span>
+              <input id="search-input" type="search" placeholder="Search your games…" autocomplete="off">
+            </label>
+            <label class="sort-box">
+              <span>Sort by</span>
+              <select id="sort-select" aria-label="Sort games">
+                <option value="name">Name</option>
+                <option value="players">Players</option>
+                <option value="time">Play time</option>
+                <option value="complexity">Complexity</option>
+              </select>
+            </label>
+          </div>
+          <div id="game-shelves" class="game-shelves" aria-live="polite"></div>
+          <div id="empty-state" class="empty-state" hidden>
+            <span class="empty-icon">♧</span>
+            <h3>No games found</h3>
+            <p>Try a different search, or import your updated spreadsheet.</p>
+          </div>
+        </section>
+
+        <section class="view" id="view-wheel" aria-labelledby="wheel-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">THE BIG DECISION</p>
+            <h1 id="wheel-title">Let fate <em>deal the cards.</em></h1>
+            <p>Set the table, narrow your options, and let the wheel make the call.</p>
+          </div>
+          <div class="wheel-layout">
+            <aside class="filter-card">
+              <div class="card-heading"><span class="heading-icon">☷</span><div><h2>Set the scene</h2><p>What works for tonight?</p></div></div>
+              <label class="field-label">Players
+                <div class="field-pair">
+                  <input id="players-min" type="number" min="1" max="99" inputmode="numeric" placeholder="Min">
+                  <span>to</span>
+                  <input id="players-max" type="number" min="1" max="99" inputmode="numeric" placeholder="Max">
+                </div>
+              </label>
+              <label class="field-label">Maximum play time
+                <span class="input-suffix"><input id="time-max" type="number" min="1" max="999" inputmode="numeric" placeholder="Any"><span>min</span></span>
+              </label>
+              <label class="field-label">Maximum complexity
+                <select id="complexity-max">
+                  <option value="">Any complexity</option>
+                  <option value="1.5">Light (up to 1.5)</option>
+                  <option value="2.5">Medium (up to 2.5)</option>
+                  <option value="3.5">Heavy (up to 3.5)</option>
+                  <option value="5">Any (up to 5)</option>
+                </select>
+              </label>
+              <button class="text-button" id="clear-filters" type="button">Clear all filters <span aria-hidden="true">↗</span></button>
+              <div class="filter-count"><strong id="wheel-count">0</strong><span>GAMES MATCH YOUR TABLE</span></div>
+            </aside>
+            <div class="wheel-card">
+              <div class="wheel-topline"><span>THE GAME NIGHT WHEEL</span><span id="wheel-status">READY WHEN YOU ARE</span></div>
+              <div class="wheel-stage">
+                <span class="wheel-pointer" aria-hidden="true">▼</span>
+                <div id="wheel-disk" class="wheel-disk"><span class="wheel-label">ADD GAMES<br>TO BEGIN</span></div>
+                <button id="spin-button" class="wheel-spin" type="button" aria-label="Spin the wheel"><span>SPIN</span><small>FOR A GAME</small></button>
+              </div>
+              <div class="wheel-result" id="wheel-result" aria-live="polite"><span>THE WHEEL WILL DECIDE</span><strong id="wheel-result-title">What are we playing?</strong></div>
+              <p class="wheel-footnote">Every eligible game gets an equal chance. No rerolls by the house.</p>
+            </div>
+          </div>
+          <div id="wheel-empty" class="inline-message" hidden>No games match those filters. Widen your options and try again.</div>
+        </section>
+
+        <section class="view" id="view-scores" aria-labelledby="scores-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">FRIENDLY COMPETITION, BEAUTIFULLY DOCUMENTED</p>
+            <h1 id="scores-title">The <em>scoreboard.</em></h1>
+            <p>Track wins by player and plays by game, with the numbers to settle every game-night debate.</p>
+          </div>
+          <div class="scores-layout">
+            <div class="score-forms">
+              <form id="player-form" class="add-player-card">
+                <p class="eyebrow">PULL UP A CHAIR</p>
+                <h2>Add a player</h2>
+                <p>Add everyone who plays. Their win totals stay on this device.</p>
+                <label class="sr-only" for="player-name">Player name</label>
+                <div class="add-player-row"><input id="player-name" type="text" maxlength="40" placeholder="Enter a name…" required><button class="button button-dark" type="submit">Add player <span>＋</span></button></div>
+              </form>
+              <form id="result-form" class="record-game-card">
+                <p class="eyebrow">ADD TO THE RECORD</p>
+                <h2>Record a game</h2>
+                <p>Choose the game and its winner. Leave winner blank for a co-op game or untracked result.</p>
+                <label class="field-label" for="result-game">Game played
+                  <select id="result-game" required></select>
+                </label>
+                <label class="field-label" for="result-winner">Winner <span>(optional)</span>
+                  <select id="result-winner"></select>
+                </label>
+                <button class="button button-dark record-button" type="submit">Save game result <span>↗</span></button>
+              </form>
+            </div>
+            <div class="scoreboard-panels">
+              <div class="leaderboard-card">
+                <div class="leaderboard-heading"><div><p class="eyebrow">ALL-TIME HONOURS</p><h2>Hall of fame</h2></div><span class="trophy" aria-hidden="true">♜</span></div>
+                <div id="leaderboard" class="leaderboard"></div>
+                <div id="scores-empty" class="scores-empty" hidden><span>♧</span><p>Your first game night starts here.<br>Add players to start the scoreboard.</p></div>
+                <p class="score-note">Player wins are saved on this device.</p>
+              </div>
+              <div class="game-stats-card">
+                <div class="game-stats-heading">
+                  <div><p class="eyebrow">THE COLLECTION, IN PLAY</p><h2>Stats by game</h2></div>
+                  <div class="game-stats-totals"><strong id="recorded-play-count">0</strong><span>PLAYS</span></div>
+                </div>
+                <div class="game-stats-labels"><span>GAME</span><span>PLAYS</span><span>WINS BY PLAYER</span></div>
+                <div id="game-stats" class="game-stats"></div>
+                <div id="game-stats-empty" class="scores-empty"><span>♧</span><p>No games recorded yet.<br>Record a result to start tracking.</p></div>
+                <p class="score-note">Past player totals are kept; game-by-game stats start with new results.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+      <footer class="footer"><span>BUILT FOR YOUR NEXT GAME NIGHT</span><span>ONE MORE ROUND? <b>ALWAYS.</b></span></footer>
+    </div>
+
+    <dialog id="game-dialog" class="game-dialog" aria-labelledby="dialog-game-title">
+      <button class="dialog-close" type="button" aria-label="Close game details">×</button>
+      <div id="dialog-content"></div>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script src="./assets.js"></script>
+    <script src="./collection-data.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
