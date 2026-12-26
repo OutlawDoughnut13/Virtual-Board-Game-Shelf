@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "board-game-shelf-v4";
+const CACHE_NAME = "board-game-shelf-v5";
 const APP_SHELL = [
   "./",
   "./index.html",

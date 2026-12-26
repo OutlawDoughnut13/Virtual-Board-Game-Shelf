@@ -739,6 +739,7 @@
   }
 
   async function createCloudAccount() {
+    if (!$("#auth-form").reportValidity()) return;
     setAuthMessage("");
     const button = $("#create-account-button");
     button.disabled = true;
