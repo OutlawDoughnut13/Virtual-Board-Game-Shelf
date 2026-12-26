@@ -127,11 +127,14 @@
       .join(" ");
   }
 
-  function findArtwork(gameName) {
+  function findArtwork(gameName, explicitArtwork, candidates = artwork) {
+    if (typeof explicitArtwork === "string" && explicitArtwork.startsWith("Game%20Images/")) {
+      return { name: explicitArtwork, url: explicitArtwork };
+    }
     const name = normalize(gameName);
     let best = null;
     let bestScore = 0;
-    for (const item of artwork) {
+    for (const item of candidates) {
       const fileName = item.name.replace(/\.[^.]+$/, "");
       const normalizedFile = normalize(fileName);
       let score = normalizedFile === name ? 100 : 0;
@@ -259,7 +262,7 @@
   }
 
   function gameCard(game) {
-    const cover = findArtwork(game.name);
+    const cover = findArtwork(game.name, game.artworkUrl);
     const imageMarkup = cover
       ? `<img loading="lazy" src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
       : `<div class="cover-fallback">${escapeHtml(game.name)}</div>`;
@@ -389,7 +392,7 @@
 
   function showGame(game) {
     if (!game) return;
-    const cover = findArtwork(game.name);
+    const cover = findArtwork(game.name, game.artworkUrl);
     const coverMarkup = cover
       ? `<img src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
       : `<div class="cover-fallback">${escapeHtml(game.name)}</div>`;
@@ -571,11 +574,52 @@
     }
   }
 
+  function getArtworkUrl(file) {
+    const relativePath = (file.webkitRelativePath || "").replace(/\\/g, "/");
+    const pathParts = relativePath ? relativePath.split("/").filter(Boolean) : [file.name];
+    const artworkFolderIndex = pathParts.findIndex((part) => part.toLowerCase() === "game images");
+    const artworkPath = artworkFolderIndex >= 0
+      ? ["Game Images", ...pathParts.slice(artworkFolderIndex + 1)]
+      : ["Game Images", ...(pathParts.length > 1 ? pathParts.slice(1) : pathParts)];
+    return artworkPath.map((part) => encodeURIComponent(part)).join("/");
+  }
+
+  function matchArtworkFromFolder(files) {
+    const candidates = Array.from(files)
+      .filter((file) => /\.(avif|gif|jpe?g|png|webp)$/i.test(file.name))
+      .map((file) => ({ name: file.name, url: getArtworkUrl(file) }));
+    if (!candidates.length) {
+      showToast("No supported artwork images were found in that folder.");
+      return;
+    }
+
+    let matched = 0;
+    let missing = 0;
+    state.games.forEach((game) => {
+      if (findArtwork(game.name, game.artworkUrl)) return;
+      missing += 1;
+      const cover = findArtwork(game.name, null, candidates);
+      if (!cover) return;
+      game.artworkUrl = cover.url;
+      matched += 1;
+    });
+
+    persistCollection();
+    renderCollection();
+    renderWheel();
+    showToast(`Matched artwork to ${matched} of ${missing} games that needed covers.`);
+  }
+
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => activateView(tab.dataset.view)));
   $("#search-input").addEventListener("input", renderCollection);
   $("#sort-select").addEventListener("change", renderCollection);
   $("#import-button").addEventListener("click", () => $("#csv-input").click());
   $("#csv-input").addEventListener("change", (event) => importCsv(event.target.files[0]));
+  $("#artwork-input").addEventListener("change", (event) => {
+    if (event.target.files.length) matchArtworkFromFolder(event.target.files);
+    event.target.value = "";
+  });
+  $("#artwork-button").addEventListener("click", () => $("#artwork-input").click());
   $("#spin-button").addEventListener("click", spinWheel);
   ["players-min", "players-max", "time-max", "complexity-max"].forEach((id) => {
     $(`#${id}`).addEventListener("input", renderWheel);

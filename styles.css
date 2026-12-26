@@ -44,7 +44,7 @@ h1, h2, h3, p { margin-top: 0; }
 .hero h1, .page-heading h1 { font: 600 clamp(38px, 4.5vw, 58px)/1.08 var(--serif); letter-spacing: -.035em; margin: 0; }
 h1 em, .page-heading em { color: var(--green); }
 .hero-description { max-width: 425px; margin: 19px 0 23px; color: #6d7168; font-size: 14px; line-height: 1.75; }
-.hero-actions { display: flex; align-items: center; gap: 14px; }
+.hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
 .button { display: inline-flex; gap: 10px; align-items: center; justify-content: center; min-height: 42px; padding: 0 16px; border: 1px solid transparent; cursor: pointer; font-size: 12px; font-weight: 600; transition: background .2s, transform .2s; }
 .button:hover { transform: translateY(-1px); }
 .button-dark { color: var(--white); background: var(--green-dark); }

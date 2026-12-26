@@ -18,7 +18,7 @@ On a computer, you can preview the app locally by opening `index.html` or servin
 
 ## Artwork
 
-Game box art is loaded from `Game Images`. Filenames are matched to game names; artwork that cannot be matched gets a simple title card instead. To add or rename artwork, update the image list in `assets.js` as well.
+Game box art is loaded from `Game Images`. Filenames are matched to game names; artwork that cannot be matched gets a simple title card instead. Use **Match artwork folder** to select `Game Images` and match files to games that do not already have artwork.
 
 ## Scoreboard data
 
