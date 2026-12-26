@@ -4,10 +4,20 @@
   const COLLECTION_KEY = "board-game-shelf.collection.v1";
   const SCORES_KEY = "board-game-shelf.scores.v1";
   const RESULTS_KEY = "board-game-shelf.results.v1";
+  const COLLECTION_TABLE = "board_game_shelf_collections";
   const initialGames = Array.isArray(window.BOARD_GAME_SHELF_GAMES) ? window.BOARD_GAME_SHELF_GAMES : [];
   const artwork = Array.isArray(window.BOARD_GAME_SHELF_ART) ? window.BOARD_GAME_SHELF_ART : [];
+  const supabaseConfig = window.BOARD_GAME_SHELF_SUPABASE_CONFIG;
+  const supabaseClient = window.supabase && supabaseConfig && location.protocol !== "file:"
+    ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publishableKey)
+    : null;
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+  let currentUser = null;
+  let syncPhase = supabaseClient ? "checking" : "local";
+  let authRequestId = 0;
+  let activeSyncPromise = null;
+  let activeSyncUserId = null;
   const state = {
     games: loadCollection(),
     players: loadPlayers(),
@@ -70,12 +80,36 @@
     }
   }
 
-  function persistCollection() {
+  function persistCollectionLocally() {
     try {
       localStorage.setItem(COLLECTION_KEY, JSON.stringify(state.games));
+      return true;
     } catch (error) {
       console.error("Could not save the collection.", error);
       showToast("Could not save the collection on this device.");
+      return false;
+    }
+  }
+
+  async function persistCollection() {
+    persistCollectionLocally();
+    if (!currentUser) return;
+    if (syncPhase !== "ready") throw new Error("Cloud sync is not ready. Sign in again before updating the library.");
+
+    syncPhase = "saving";
+    updateSyncInterface();
+    try {
+      const { error } = await supabaseClient
+        .from(COLLECTION_TABLE)
+        .upsert({ user_id: currentUser.id, games: state.games, updated_at: new Date().toISOString() });
+      if (error) throw error;
+      syncPhase = "ready";
+      updateSyncInterface();
+    } catch (error) {
+      console.error("Could not save the collection to Supabase.", error);
+      syncPhase = "error";
+      updateSyncInterface();
+      throw new Error("The library was saved on this device, but cloud sync failed. Try again when connected.");
     }
   }
 
@@ -345,7 +379,6 @@
     $("#total-count").textContent = state.games.length;
     $("#solo-count").textContent = state.games.filter((game) => game.playersMin === 1).length;
     $("#quick-count").textContent = state.games.filter((game) => game.playTimeMax > 0 && game.playTimeMax < 30).length;
-    $("#sync-caption").textContent = `${state.games.length} games loaded`;
     const cards = $$("#game-shelves .game-card");
     cards.forEach((card) => layoutGameCard(card, 0.78));
     reflowShelves();
@@ -556,13 +589,199 @@
     return Array.isArray(games) && games.length > 0 && games.every((game) => game && typeof game.name === "string" && game.name.length > 0);
   }
 
+  function updateSyncInterface() {
+    const accountButton = $("#account-button");
+    const busy = syncPhase === "checking" || syncPhase === "saving";
+    const collectionLocked = busy || Boolean(currentUser && syncPhase !== "ready");
+    $("#import-button").disabled = collectionLocked;
+    $("#artwork-button").disabled = collectionLocked;
+
+    if (!supabaseClient) {
+      accountButton.disabled = true;
+      accountButton.textContent = "Sign-in requires Pages";
+      $("#sync-caption").textContent = location.protocol === "file:" ? "Open the Pages URL to sync" : "Saved on this device";
+      return;
+    }
+
+    accountButton.disabled = busy;
+    if (syncPhase === "checking") {
+      accountButton.textContent = "Connecting…";
+      $("#sync-caption").textContent = "Connecting to your cloud shelf";
+    } else if (syncPhase === "saving") {
+      accountButton.textContent = "Syncing…";
+      $("#sync-caption").textContent = "Saving your cloud library";
+    } else if (currentUser) {
+      accountButton.textContent = "Sign out";
+      $("#sync-caption").textContent = syncPhase === "ready"
+        ? `${state.games.length} games synced`
+        : "Cloud sync needs attention";
+    } else {
+      accountButton.textContent = "Sign in to sync";
+      $("#sync-caption").textContent = "Saved on this device";
+    }
+  }
+
+  async function syncAuthenticatedUser(user, forceRefresh = false) {
+    if (!forceRefresh && activeSyncUserId === user.id && syncPhase === "ready") return true;
+    if (activeSyncUserId === user.id && activeSyncPromise) return activeSyncPromise;
+
+    const requestId = ++authRequestId;
+    activeSyncUserId = user.id;
+    currentUser = user;
+    syncPhase = "checking";
+    updateSyncInterface();
+
+    activeSyncPromise = (async () => {
+      try {
+        const { data, error } = await supabaseClient
+          .from(COLLECTION_TABLE)
+          .select("games")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (error) throw error;
+        if (requestId !== authRequestId || currentUser?.id !== user.id) return false;
+
+        if (data) {
+          if (!isValidGameList(data.games)) throw new Error("The cloud library does not contain a valid game list.");
+          state.games = data.games;
+          persistCollectionLocally();
+          renderCollection();
+          renderWheel();
+        } else {
+          if (!isValidGameList(state.games)) throw new Error("This device has no valid library to seed the empty cloud collection.");
+          const { error: insertError } = await supabaseClient
+            .from(COLLECTION_TABLE)
+            .insert({ user_id: user.id, games: state.games });
+          if (insertError) throw insertError;
+        }
+
+        if (requestId !== authRequestId || currentUser?.id !== user.id) return false;
+        syncPhase = "ready";
+        updateSyncInterface();
+        return true;
+      } catch (error) {
+        console.error("Could not sync the library with Supabase.", error);
+        if (requestId === authRequestId && currentUser?.id === user.id) {
+          syncPhase = "error";
+          updateSyncInterface();
+          showToast("Cloud sync failed. Check the Supabase table, policies, and connection.");
+        }
+        return false;
+      } finally {
+        if (requestId === authRequestId) activeSyncPromise = null;
+      }
+    })();
+    return activeSyncPromise;
+  }
+
+  function disconnectCloudUser() {
+    authRequestId += 1;
+    currentUser = null;
+    activeSyncUserId = null;
+    activeSyncPromise = null;
+    syncPhase = "signed-out";
+    updateSyncInterface();
+  }
+
+  function initializeCloudSync() {
+    updateSyncInterface();
+    if (!supabaseClient) return;
+
+    supabaseClient.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        disconnectCloudUser();
+      } else if (session && session.user && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) {
+        window.setTimeout(() => { syncAuthenticatedUser(session.user); }, 0);
+      }
+    });
+
+    supabaseClient.auth.getSession().then(({ data, error }) => {
+      if (error) throw error;
+      if (data.session && data.session.user) {
+        return syncAuthenticatedUser(data.session.user);
+      }
+      syncPhase = "signed-out";
+      updateSyncInterface();
+      return null;
+    }).catch((error) => {
+      console.error("Could not check the Supabase sign-in session.", error);
+      syncPhase = "error";
+      updateSyncInterface();
+      showToast("Could not check your cloud sign-in. The library remains on this device.");
+    });
+  }
+
+  function setAuthMessage(message) {
+    $("#auth-message").textContent = message;
+  }
+
+  async function signIn(event) {
+    event.preventDefault();
+    setAuthMessage("");
+    const button = $("#auth-form").querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const { data, error } = await supabaseClient.auth.signInWithPassword({
+        email: $("#auth-email").value.trim(),
+        password: $("#auth-password").value
+      });
+      if (error) throw error;
+      if (!data.user) throw new Error("Supabase did not return a signed-in user.");
+      const synced = await syncAuthenticatedUser(data.user);
+      if (synced) $("#auth-dialog").close();
+      else setAuthMessage("You signed in, but the cloud library could not be loaded. Check the Supabase setup and try again.");
+    } catch (error) {
+      console.error("Could not sign in to Supabase.", error);
+      setAuthMessage(error instanceof Error ? error.message : "Could not sign in.");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function createCloudAccount() {
+    setAuthMessage("");
+    const button = $("#create-account-button");
+    button.disabled = true;
+    try {
+      const { data, error } = await supabaseClient.auth.signUp({
+        email: $("#auth-email").value.trim(),
+        password: $("#auth-password").value,
+        options: { emailRedirectTo: window.location.href.split("#")[0] }
+      });
+      if (error) throw error;
+      if (data.session && data.user) {
+        const synced = await syncAuthenticatedUser(data.user);
+        if (synced) $("#auth-dialog").close();
+        else setAuthMessage("Your account was created, but the cloud library could not be loaded. Check the Supabase setup.");
+      } else {
+        setAuthMessage("Account created. Check your email to confirm it, then sign in here.");
+      }
+    } catch (error) {
+      console.error("Could not create a Supabase account.", error);
+      setAuthMessage(error instanceof Error ? error.message : "Could not create the account.");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function signOutFromCloud() {
+    try {
+      const { error } = await supabaseClient.auth.signOut();
+      if (error) throw error;
+      disconnectCloudUser();
+    } catch (error) {
+      console.error("Could not sign out from Supabase.", error);
+      showToast(error instanceof Error ? error.message : "Could not sign out.");
+    }
+  }
+
   async function importCsv(file) {
     if (!file) return;
     try {
       const games = parseCsv(await file.text());
       if (!isValidGameList(games)) throw new Error("The spreadsheet does not contain a valid game list.");
       state.games = games;
-      persistCollection();
+      await persistCollection();
       renderCollection();
       renderWheel();
       showToast(`Updated your shelf with ${games.length} games.`);
@@ -584,7 +803,7 @@
     return artworkPath.map((part) => encodeURIComponent(part)).join("/");
   }
 
-  function matchArtworkFromFolder(files) {
+  async function matchArtworkFromFolder(files) {
     const candidates = Array.from(files)
       .filter((file) => /\.(avif|gif|jpe?g|png|webp)$/i.test(file.name))
       .map((file) => ({ name: file.name, url: getArtworkUrl(file) }));
@@ -604,7 +823,7 @@
       matched += 1;
     });
 
-    persistCollection();
+    await persistCollection();
     renderCollection();
     renderWheel();
     showToast(`Matched artwork to ${matched} of ${missing} games that needed covers.`);
@@ -616,10 +835,34 @@
   $("#import-button").addEventListener("click", () => $("#csv-input").click());
   $("#csv-input").addEventListener("change", (event) => importCsv(event.target.files[0]));
   $("#artwork-input").addEventListener("change", (event) => {
-    if (event.target.files.length) matchArtworkFromFolder(event.target.files);
+    if (event.target.files.length) {
+      matchArtworkFromFolder(event.target.files).catch((error) => {
+        console.error("Could not sync matched artwork.", error);
+        showToast(error instanceof Error ? error.message : "Could not save the artwork matches.");
+      });
+    }
     event.target.value = "";
   });
   $("#artwork-button").addEventListener("click", () => $("#artwork-input").click());
+  $("#account-button").addEventListener("click", () => {
+    if (currentUser) {
+      signOutFromCloud();
+    } else if (supabaseClient) {
+      setAuthMessage("");
+      $("#auth-dialog").showModal();
+    }
+  });
+  $("#auth-form").addEventListener("submit", signIn);
+  $("#create-account-button").addEventListener("click", createCloudAccount);
+  $(".auth-close").addEventListener("click", () => $("#auth-dialog").close());
+  $("#auth-dialog").addEventListener("click", (event) => {
+    if (event.target === $("#auth-dialog")) $("#auth-dialog").close();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && currentUser && syncPhase === "ready") {
+      syncAuthenticatedUser(currentUser, true);
+    }
+  });
   $("#spin-button").addEventListener("click", spinWheel);
   ["players-min", "players-max", "time-max", "complexity-max"].forEach((id) => {
     $(`#${id}`).addEventListener("input", renderWheel);
@@ -683,6 +926,7 @@
   renderCollection();
   renderWheel();
   renderScores();
+  initializeCloudSync();
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./service-worker.js").catch((error) => {

@@ -8,13 +8,24 @@ Do not open `index.html` from the Files app on a phone. Mobile browsers restrict
 
 For phone use with GitHub Pages:
 
-1. Create a GitHub repository and upload the project files, keeping `index.html`, `styles.css`, `app.js`, `assets.js`, `collection-data.js`, `service-worker.js`, `manifest.webmanifest`, `favicon.svg`, and the `Game Images` folder together at the repository root.
+1. Create a GitHub repository and upload the project files, keeping `index.html`, `styles.css`, `app.js`, `assets.js`, `collection-data.js`, `supabase-config.js`, `service-worker.js`, `manifest.webmanifest`, `favicon.svg`, and the `Game Images` folder together at the repository root.
 2. In the repository, open **Settings → Pages**. Under **Build and deployment**, choose **Deploy from a branch**, select the `main` branch and `/(root)` folder, then save.
 3. When Pages finishes publishing, open its HTTPS URL in Safari on your iPhone and use **Share → Add to Home Screen**.
 
-The first visit must be online so the app shell can be cached; game images are cached as they are viewed. The deployed page and its bundled game list and artwork may be publicly accessible, depending on your GitHub Pages setup. Player names, scores, and imported collection changes remain in the browser's local storage and are not uploaded.
+The first visit must be online so the app shell can be cached; game images are cached as they are viewed. The deployed page and its bundled game list and artwork may be publicly accessible, depending on your GitHub Pages setup. Player names, scores, and recorded results remain in browser local storage.
 
-On a computer, you can preview the app locally by opening `index.html` or serving this folder from a local web server. When your spreadsheet changes, choose **Update from spreadsheet** and select the revised CSV. The app accepts the same columns as `Board Game List(Sheet1).csv`; imported games and scoreboard changes are saved in that browser on that device.
+On a computer, you can preview the app locally by opening `index.html` or serving this folder from a local web server. When your spreadsheet changes, choose **Update from spreadsheet** and select the revised CSV. The app accepts the same columns as `Board Game List(Sheet1).csv`.
+
+## Cross-device library sync
+
+The game library syncs through Supabase when you sign in; player names, scores, and recorded results remain local to each browser.
+
+1. In Supabase **SQL Editor**, run [`supabase/schema.sql`](./supabase/schema.sql) to create the private per-user collection table and its row-level security policies.
+2. In **Authentication → Providers**, enable Email. Set the Site URL to your GitHub Pages URL and add that URL to the allowed redirect URLs.
+3. Open the Pages app, choose **Sign in to sync**, and create an account or sign in. If email confirmation is enabled, confirm the account from your email before signing in.
+4. The first account sign-in seeds an empty cloud collection from that browser's saved library. On other devices, sign in with the same account to load the cloud copy. After that, the cloud collection is authoritative; an already-open app refreshes its library when you return to it.
+
+`supabase-config.js` contains the Supabase project URL and publishable key. A publishable key is intended for browser use; never put a Supabase secret or `service_role` key in this repository. Row-level security limits each account to its own library. The local `file:` preview does not sync; use the HTTPS Pages URL.
 
 ## Artwork
 

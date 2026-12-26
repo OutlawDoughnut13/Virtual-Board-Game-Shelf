@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "board-game-shelf-v3";
+const CACHE_NAME = "board-game-shelf-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const APP_SHELL = [
   "./app.js",
   "./assets.js",
   "./collection-data.js",
+  "./supabase-config.js",
   "./manifest.webmanifest",
   "./favicon.svg"
 ];
