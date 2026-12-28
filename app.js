@@ -4,6 +4,7 @@
   const COLLECTION_KEY = "board-game-shelf.collection.v1";
   const SCORES_KEY = "board-game-shelf.scores.v1";
   const RESULTS_KEY = "board-game-shelf.results.v1";
+  const GROUPS_KEY = "board-game-shelf.groups.v1";
   const COLLECTION_TABLE = "board_game_shelf_collections";
   const initialGames = Array.isArray(window.BOARD_GAME_SHELF_GAMES) ? window.BOARD_GAME_SHELF_GAMES : [];
   const artwork = Array.isArray(window.BOARD_GAME_SHELF_ART) ? window.BOARD_GAME_SHELF_ART : [];
@@ -22,6 +23,7 @@
     games: loadCollection(),
     players: loadPlayers(),
     results: loadResults(),
+    groups: loadGroups(),
     visibleGames: [],
     wheelGames: [],
     wheelRotation: 0,
@@ -69,6 +71,7 @@
         && typeof result.gameName === "string"
         && (result.winnerId === null || typeof result.winnerId === "string")
         && (result.winnerName === null || typeof result.winnerName === "string")
+        && (result.groupId === undefined || result.groupId === null || typeof result.groupId === "string")
       )) {
         throw new Error("Saved game results are not valid.");
       }
@@ -76,6 +79,26 @@
     } catch (error) {
       console.error("Could not load saved game results.", error);
       showToast("Saved game stats could not be read.");
+      return [];
+    }
+  }
+
+  function loadGroups() {
+    try {
+      const saved = localStorage.getItem(GROUPS_KEY);
+      if (saved === null) return [];
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.every((group) =>
+        group
+        && typeof group.id === "string"
+        && typeof group.name === "string"
+        && Array.isArray(group.playerIds)
+        && group.playerIds.every((id) => typeof id === "string")
+      )) return parsed;
+      throw new Error("Saved player groups are not valid.");
+    } catch (error) {
+      console.error("Could not load saved player groups.", error);
+      showToast("Saved player groups could not be read.");
       return [];
     }
   }
@@ -129,6 +152,17 @@
     } catch (error) {
       console.error("Could not save game results.", error);
       showToast("Could not save game stats on this device.");
+      return false;
+    }
+  }
+
+  function persistGroups() {
+    try {
+      localStorage.setItem(GROUPS_KEY, JSON.stringify(state.groups));
+      return true;
+    } catch (error) {
+      console.error("Could not save player groups.", error);
+      showToast("Could not save player groups on this device.");
       return false;
     }
   }
@@ -516,18 +550,53 @@
 
   function renderScores() {
     const selectedGame = $("#result-game").value;
+    const selectedGroup = $("#result-group").value;
     const selectedWinner = $("#result-winner").value;
+    const selectedStatsGroup = $("#stats-group").value;
+    const editingGroup = $("#group-select").value;
     const games = [...state.games].sort((a, b) => a.name.localeCompare(b.name));
+    const groups = [...state.groups].sort((a, b) => a.name.localeCompare(b.name));
     $("#result-game").innerHTML = `<option value="">Choose a game…</option>${games.map((game) =>
       `<option value="${escapeHtml(game.name)}">${escapeHtml(game.name)}</option>`
     ).join("")}`;
     $("#result-game").value = games.some((game) => game.name === selectedGame) ? selectedGame : "";
-    $("#result-winner").innerHTML = `<option value="">No winner recorded</option>${state.players
+    const validSelectedGroup = groups.some((group) => group.id === selectedGroup) ? selectedGroup : "";
+    $("#result-group").innerHTML = `<option value="">No group — all-time only</option>${groups.map((group) =>
+      `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`
+    ).join("")}`;
+    $("#result-group").value = validSelectedGroup;
+    const selectedPlayerIds = validSelectedGroup
+      ? groups.find((group) => group.id === validSelectedGroup).playerIds
+      : state.players.map((player) => player.id);
+    const eligiblePlayers = state.players.filter((player) => selectedPlayerIds.includes(player.id));
+    $("#result-winner").innerHTML = `<option value="">No winner recorded</option>${eligiblePlayers
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.name)}</option>`)
       .join("")}`;
-    $("#result-winner").value = state.players.some((player) => player.id === selectedWinner) ? selectedWinner : "";
+    $("#result-winner").value = eligiblePlayers.some((player) => player.id === selectedWinner) ? selectedWinner : "";
+
+    $("#stats-group").innerHTML = `<option value="">All groups</option>${groups.map((group) =>
+      `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`
+    ).join("")}`;
+    const statsGroup = groups.some((group) => group.id === selectedStatsGroup) ? selectedStatsGroup : "";
+    $("#stats-group").value = statsGroup;
+
+    $("#group-select").innerHTML = `<option value="">Create a new group…</option>${groups.map((group) =>
+      `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`
+    ).join("")}`;
+    const groupBeingEdited = groups.find((group) => group.id === editingGroup);
+    $("#group-select").value = groupBeingEdited ? groupBeingEdited.id : "";
+    $("#group-name").value = groupBeingEdited ? groupBeingEdited.name : "";
+    const sortedPlayers = [...state.players].sort((a, b) => a.name.localeCompare(b.name));
+    $("#group-members").innerHTML = sortedPlayers.length
+      ? sortedPlayers.map((player) => `<label class="group-member">
+          <input type="checkbox" value="${escapeHtml(player.id)}"${groupBeingEdited && groupBeingEdited.playerIds.includes(player.id) ? " checked" : ""}>
+          <span>${escapeHtml(player.name)}</span>
+        </label>`).join("")
+      : `<span class="group-empty">Add players first.</span>`;
+    $("#save-group-button").textContent = groupBeingEdited ? "Save group" : "Create group";
+    $("#delete-group-button").disabled = !groupBeingEdited;
 
     const totalWins = (player) => {
       const savedWins = Number.isFinite(Number(player.legacyWins)) ? Number(player.legacyWins) : Number(player.wins) || 0;
@@ -547,8 +616,11 @@
       button.addEventListener("click", () => removePlayer(button.dataset.player));
     });
 
+    const scopedResults = statsGroup
+      ? state.results.filter((result) => result.groupId === statsGroup)
+      : state.results;
     const statsByGame = new Map();
-    state.results.forEach((result) => {
+    scopedResults.forEach((result) => {
       if (!statsByGame.has(result.gameName)) {
         statsByGame.set(result.gameName, { plays: 0, wins: new Map() });
       }
@@ -562,7 +634,7 @@
       }
     });
     const gameStats = [...statsByGame.entries()].sort((a, b) => b[1].plays - a[1].plays || a[0].localeCompare(b[0]));
-    $("#recorded-play-count").textContent = state.results.length;
+    $("#recorded-play-count").textContent = scopedResults.length;
     $("#game-stats-empty").hidden = gameStats.length > 0;
     $("#game-stats").innerHTML = gameStats.map(([gameName, stats]) => {
       const winners = [...stats.wins.values()].sort((a, b) => b.wins - a.wins || a.name.localeCompare(b.name));
@@ -581,7 +653,11 @@
     const player = state.players.find((item) => item.id === id);
     if (!player) return;
     state.players = state.players.filter((item) => item.id !== id);
+    state.groups.forEach((group) => {
+      group.playerIds = group.playerIds.filter((playerId) => playerId !== id);
+    });
     persistPlayers();
+    persistGroups();
     renderScores();
   }
 
@@ -887,6 +963,68 @@
     event.currentTarget.reset();
     $("#player-name").focus();
   });
+  $("#group-select").addEventListener("change", renderScores);
+  $("#group-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = $("#group-name").value.trim();
+    if (!name) return;
+    const editingId = $("#group-select").value;
+    if (state.groups.some((group) => group.id !== editingId && group.name.toLowerCase() === name.toLowerCase())) {
+      showToast("A group with that name already exists.");
+      return;
+    }
+
+    const playerIds = Array.from($("#group-members").querySelectorAll("input:checked"))
+      .map((input) => input.value)
+      .filter((id) => state.players.some((player) => player.id === id));
+    const previousGroups = state.groups.map((group) => ({ ...group, playerIds: [...group.playerIds] }));
+    if (editingId) {
+      const group = state.groups.find((item) => item.id === editingId);
+      if (!group) return;
+      group.name = name;
+      group.playerIds = playerIds;
+    } else {
+      state.groups.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        playerIds
+      });
+    }
+
+    if (!persistGroups()) {
+      state.groups = previousGroups;
+      return;
+    }
+    renderScores();
+    showToast(editingId ? `Updated the ${name} group.` : `Created the ${name} group.`);
+  });
+  $("#delete-group-button").addEventListener("click", () => {
+    const groupId = $("#group-select").value;
+    const group = state.groups.find((item) => item.id === groupId);
+    if (!group || !window.confirm(`Delete the ${group.name} group? Its past sessions will remain in all-time stats only.`)) return;
+
+    const previousGroups = state.groups;
+    const previousResults = state.results;
+    state.groups = state.groups.filter((item) => item.id !== groupId);
+    state.results = state.results.map((result) => result.groupId === groupId
+      ? { ...result, groupId: null }
+      : result);
+    if (!persistResults()) {
+      state.groups = previousGroups;
+      state.results = previousResults;
+      return;
+    }
+    if (!persistGroups()) {
+      state.groups = previousGroups;
+      state.results = previousResults;
+      persistResults();
+      return;
+    }
+    renderScores();
+    showToast(`Deleted the ${group.name} group. Its sessions remain in all-time stats.`);
+  });
+  $("#result-group").addEventListener("change", renderScores);
+  $("#stats-group").addEventListener("change", renderScores);
   $("#result-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const game = state.games.find((item) => item.name === $("#result-game").value);
@@ -896,13 +1034,20 @@
     }
     const winnerId = $("#result-winner").value;
     const winner = winnerId ? state.players.find((player) => player.id === winnerId) : null;
-    if (winnerId && !winner) {
-      showToast("Choose a player on the scoreboard, or leave winner blank.");
+    const groupId = $("#result-group").value || null;
+    const selectedGroup = groupId ? state.groups.find((item) => item.id === groupId) : null;
+    if (groupId && !selectedGroup) {
+      showToast("Choose a valid group or leave the group unselected.");
+      return;
+    }
+    if (winnerId && (!winner || (selectedGroup && !selectedGroup.playerIds.includes(winner.id)))) {
+      showToast("Choose a player in the selected group, or leave winner blank.");
       return;
     }
     const result = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       gameName: game.name,
+      groupId,
       winnerId: winner ? winner.id : null,
       winnerName: winner ? winner.name : null,
       recordedAt: new Date().toISOString()

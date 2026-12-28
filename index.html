@@ -160,12 +160,36 @@
                 <label class="sr-only" for="player-name">Player name</label>
                 <div class="add-player-row"><input id="player-name" type="text" maxlength="40" placeholder="Enter a name…" required><button class="button button-dark" type="submit">Add player <span>＋</span></button></div>
               </form>
+              <form id="group-form" class="add-player-card group-form">
+                <p class="eyebrow">GAME NIGHT CREWS</p>
+                <h2>Manage groups</h2>
+                <label class="field-label" for="group-select">Group
+                  <select id="group-select">
+                    <option value="">Create a new group…</option>
+                  </select>
+                </label>
+                <label class="field-label" for="group-name">Group name
+                  <input class="group-name-input" id="group-name" type="text" maxlength="40" placeholder="e.g. Family" required>
+                </label>
+                <fieldset class="group-member-field">
+                  <legend>Players</legend>
+                  <div id="group-members" class="group-members"></div>
+                </fieldset>
+                <p class="group-help" id="group-members-help">Choose everyone who belongs to this group.</p>
+                <div class="group-actions">
+                  <button class="button button-dark" id="save-group-button" type="submit">Create group</button>
+                  <button class="button button-outline" id="delete-group-button" type="button" disabled>Delete group</button>
+                </div>
+              </form>
               <form id="result-form" class="record-game-card">
                 <p class="eyebrow">ADD TO THE RECORD</p>
                 <h2>Record a game</h2>
                 <p>Choose the game and its winner. Leave winner blank for a co-op game or untracked result.</p>
                 <label class="field-label" for="result-game">Game played
                   <select id="result-game" required></select>
+                </label>
+                <label class="field-label" for="result-group">Group <span>(optional)</span>
+                  <select id="result-group"><option value="">No group — all-time only</option></select>
                 </label>
                 <label class="field-label" for="result-winner">Winner <span>(optional)</span>
                   <select id="result-winner"></select>
@@ -185,6 +209,9 @@
                   <div><p class="eyebrow">THE COLLECTION, IN PLAY</p><h2>Stats by game</h2></div>
                   <div class="game-stats-totals"><strong id="recorded-play-count">0</strong><span>PLAYS</span></div>
                 </div>
+                <label class="stats-group-filter" for="stats-group">Show stats for
+                  <select id="stats-group"><option value="">All groups</option></select>
+                </label>
                 <div class="game-stats-labels"><span>GAME</span><span>PLAYS</span><span>WINS BY PLAYER</span></div>
                 <div id="game-stats" class="game-stats"></div>
                 <div id="game-stats-empty" class="scores-empty"><span>♧</span><p>No games recorded yet.<br>Record a result to start tracking.</p></div>

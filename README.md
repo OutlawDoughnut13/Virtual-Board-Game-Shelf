@@ -33,4 +33,4 @@ Game box art is loaded from `Game Images`. Filenames are matched to game names; 
 
 ## Scoreboard data
 
-Player names, wins, and recorded game results are stored in browser local storage and do not sync between devices. Record a game with its winner (or leave the winner blank for a co-op/untracked result) to update both player and game stats. Existing player win totals are preserved; game-specific stats start with results recorded in this version. Use the × button to remove a player.
+Player names, groups, wins, and recorded game results are stored in browser local storage and do not sync between devices. Create groups from existing players, then choose a group while recording a game to limit the winner list to that group. The stats-by-game panel can be filtered to a group; its default **All groups** view and the hall of fame remain all-time totals. Record a game without a group to keep it in all-time stats only. Deleting a group moves its sessions into all-time-only stats. Existing player win totals are preserved; game-specific stats start with results recorded in this version. Use the × button to remove a player.
