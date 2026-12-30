@@ -34,3 +34,7 @@ Game box art is loaded from `Game Images`. Filenames are matched to game names; 
 ## Scoreboard data
 
 Player names, groups, wins, and recorded game results are stored in browser local storage and do not sync between devices. Create groups from existing players, then choose a group while recording a game to limit the winner list to that group. The stats-by-game panel can be filtered to a group; its default **All groups** view and the hall of fame remain all-time totals. Record a game without a group to keep it in all-time stats only. Deleting a group moves its sessions into all-time-only stats. Existing player win totals are preserved; game-specific stats start with results recorded in this version. Use the × button to remove a player.
+
+Open a game's details and check **We’ve played this game before** to mark it as already played without adding a session or winner. This status is stored with the library and is preserved when importing a refreshed spreadsheet.
+
+The game spinner's **Play history** filter can include all games, only games marked as played, or only games not yet marked as played.

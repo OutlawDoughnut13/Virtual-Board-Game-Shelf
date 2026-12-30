@@ -335,7 +335,7 @@
       ? `<img loading="lazy" src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
       : `<div class="cover-fallback">${escapeHtml(game.name)}</div>`;
     return `<article class="game-card" tabindex="0" role="button" data-game="${escapeHtml(game.name)}" aria-label="View details for ${escapeHtml(game.name)}">
-      <div class="cover-wrap">${imageMarkup}</div>
+      <div class="cover-wrap">${imageMarkup}${game.playedBefore ? `<span class="played-badge">Played</span>` : ""}</div>
       <h3 class="game-name">${escapeHtml(game.name)}</h3>
       <p class="game-meta">${escapeHtml(formatRange(game.playersMin, game.playersMax, " players"))} · ${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</p>
     </article>`;
@@ -474,10 +474,25 @@
           <div class="detail"><span>PLAY TIME</span><strong>${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</strong></div>
           <div class="detail"><span>COMPLEXITY</span><strong>${game.complexity == null ? "Not listed" : `${escapeHtml(game.complexity)} / 5`}</strong></div>
         </div>
+        <label class="played-toggle">
+          <input id="played-before-toggle" type="checkbox"${game.playedBefore ? " checked" : ""}>
+          <span>We’ve played this game before</span>
+        </label>
         ${game.notes ? `<div class="notes-block"><span class="eyebrow">YOUR NOTES</span><p>${escapeHtml(game.notes)}</p></div>` : ""}
       </div>
     </div>`;
     $("#game-dialog").showModal();
+    $("#played-before-toggle").addEventListener("change", async (event) => {
+      game.playedBefore = event.currentTarget.checked;
+      renderCollection();
+      try {
+        await persistCollection();
+        showToast(game.playedBefore ? `Marked ${game.name} as played.` : `Marked ${game.name} as not played yet.`);
+      } catch (error) {
+        console.error("Could not sync the played status.", error);
+        showToast(error instanceof Error ? error.message : "Could not sync the played status.");
+      }
+    });
   }
 
   function readNumber(id) {
@@ -492,12 +507,15 @@
     const maxPlayers = readNumber("players-max");
     const maxTime = readNumber("time-max");
     const maxComplexity = readNumber("complexity-max");
+    const playedFilter = $("#played-filter").value;
     state.wheelGames = state.games.filter((game) => {
       if (minPlayers !== null && game.playersMax !== null && game.playersMax < minPlayers) return false;
       if (maxPlayers !== null && game.playersMin !== null && game.playersMin > maxPlayers) return false;
       const longestPlayTime = game.playTimeMax !== null ? game.playTimeMax : game.playTimeMin;
       if (maxTime !== null && longestPlayTime !== null && longestPlayTime > maxTime) return false;
       if (maxComplexity !== null && game.complexity !== null && game.complexity > maxComplexity) return false;
+      if (playedFilter === "played" && !game.playedBefore) return false;
+      if (playedFilter === "unplayed" && game.playedBefore) return false;
       return true;
     });
     $("#wheel-count").textContent = state.wheelGames.length;
@@ -857,6 +875,12 @@
     try {
       const games = parseCsv(await file.text());
       if (!isValidGameList(games)) throw new Error("The spreadsheet does not contain a valid game list.");
+      const playedStatus = new Map(state.games
+        .filter((game) => game.playedBefore)
+        .map((game) => [normalize(game.name), true]));
+      games.forEach((game) => {
+        game.playedBefore = playedStatus.get(normalize(game.name)) || false;
+      });
       state.games = games;
       await persistCollection();
       renderCollection();
@@ -941,12 +965,12 @@
     }
   });
   $("#spin-button").addEventListener("click", spinWheel);
-  ["players-min", "players-max", "time-max", "complexity-max"].forEach((id) => {
+  ["players-min", "players-max", "time-max", "complexity-max", "played-filter"].forEach((id) => {
     $(`#${id}`).addEventListener("input", renderWheel);
     $(`#${id}`).addEventListener("change", renderWheel);
   });
   $("#clear-filters").addEventListener("click", () => {
-    ["players-min", "players-max", "time-max", "complexity-max"].forEach((id) => { $(`#${id}`).value = ""; });
+    ["players-min", "players-max", "time-max", "complexity-max", "played-filter"].forEach((id) => { $(`#${id}`).value = ""; });
     renderWheel();
   });
   $("#player-form").addEventListener("submit", (event) => {
