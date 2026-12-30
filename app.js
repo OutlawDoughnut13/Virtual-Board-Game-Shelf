@@ -6,6 +6,7 @@
   const RESULTS_KEY = "board-game-shelf.results.v1";
   const GROUPS_KEY = "board-game-shelf.groups.v1";
   const COLLECTION_TABLE = "board_game_shelf_collections";
+  const BUNDLED_EXPANSIONS_URL = "./Board%20Game%20Expansions%28Sheet1%29.csv";
   const initialGames = Array.isArray(window.BOARD_GAME_SHELF_GAMES) ? window.BOARD_GAME_SHELF_GAMES : [];
   const artwork = Array.isArray(window.BOARD_GAME_SHELF_ART) ? window.BOARD_GAME_SHELF_ART : [];
   const supabaseConfig = window.BOARD_GAME_SHELF_SUPABASE_CONFIG;
@@ -19,6 +20,7 @@
   let authRequestId = 0;
   let activeSyncPromise = null;
   let activeSyncUserId = null;
+  let bundledExpansionCsvPromise = null;
   const state = {
     games: loadCollection(),
     players: loadPlayers(),
@@ -233,7 +235,7 @@
     return `${lower}–${upper}${suffix}`;
   }
 
-  function parseCsv(text) {
+  function parseCsvRows(text, rowType) {
     const rows = [];
     let row = [];
     let cell = "";
@@ -270,8 +272,12 @@
       row.push(cell);
       if (row.some((value) => value.trim() !== "")) rows.push(row);
     }
-    if (rows.length < 2) throw new Error("The spreadsheet must contain a header and at least one game.");
+    if (rows.length < 2) throw new Error(`The spreadsheet must contain a header and at least one ${rowType}.`);
+    return rows;
+  }
 
+  function parseCsv(text) {
+    const rows = parseCsvRows(text, "game");
     const headers = rows[0].map((header) => header.trim().toLowerCase());
     const column = (aliases) => headers.findIndex((header) => aliases.includes(header));
     const indices = {
@@ -314,6 +320,93 @@
     return games;
   }
 
+  function parseExpansionCsv(text, games) {
+    const rows = parseCsvRows(text, "expansion");
+    const headers = rows[0].map((header) => header.trim().toLowerCase());
+    const column = (aliases) => headers.findIndex((header) => aliases.includes(header));
+    const indices = {
+      name: column(["expansion name", "expansion", "name"]),
+      baseGame: column(["base game", "game name", "game"]),
+      playersMaxChange: column(["max players change", "players max change", "max players increase"]),
+      complexityChange: column(["complexity change", "complexity increase"]),
+      notes: column(["notes", "your notes"])
+    };
+    if (indices.name < 0 || indices.baseGame < 0) {
+      throw new Error('The expansion spreadsheet needs "Expansion Name" and "Base Game" columns.');
+    }
+
+    const field = (values, index) => index < 0 ? "" : (values[index] || "").trim();
+    const numberAt = (values, index, rowNumber, columnName) => {
+      const value = field(values, index);
+      if (!value) return 0;
+      const number = Number(value);
+      if (!Number.isFinite(number)) {
+        throw new Error(`Expansion row ${rowNumber} has an invalid ${columnName} value.`);
+      }
+      return number;
+    };
+
+    const usedIds = new Set();
+    const expansions = rows.slice(1).map((values, index) => {
+      const rowNumber = index + 2;
+      const name = field(values, indices.name);
+      const baseGameName = field(values, indices.baseGame);
+      if (!name && !field(values, indices.playersMaxChange) && !field(values, indices.complexityChange) && !field(values, indices.notes)) {
+        return null;
+      }
+      if (!name) {
+        throw new Error(`Expansion row ${rowNumber} has changes or notes but no expansion name.`);
+      }
+      if (!baseGameName) {
+        throw new Error(`Expansion row ${rowNumber} needs an expansion name and base game.`);
+      }
+      const game = games.find((item) => normalize(item.name) === normalize(baseGameName));
+      if (!game) throw new Error(`Expansion row ${rowNumber} refers to a base game not in your library: ${baseGameName}.`);
+
+      const id = `${normalize(game.name)}::${normalize(name)}`;
+      if (usedIds.has(id)) throw new Error(`Expansion row ${rowNumber} duplicates ${name} for ${game.name}.`);
+      usedIds.add(id);
+      return {
+        game,
+        expansion: {
+          id,
+          name,
+          maxPlayersChange: numberAt(values, indices.playersMaxChange, rowNumber, "max players change"),
+          complexityChange: numberAt(values, indices.complexityChange, rowNumber, "complexity change"),
+          notes: field(values, indices.notes),
+          enabled: false
+        }
+      };
+    }).filter(Boolean);
+    if (!expansions.length) throw new Error("No named expansions were found in the spreadsheet.");
+    return expansions;
+  }
+
+  function getEffectiveGameStats(game) {
+    const enabledExpansions = (game.expansions || []).filter((expansion) => expansion.enabled);
+    const maxPlayersChange = enabledExpansions.reduce((total, expansion) => total + expansion.maxPlayersChange, 0);
+    const complexityChange = enabledExpansions.reduce((total, expansion) => total + expansion.complexityChange, 0);
+    return {
+      playersMin: game.playersMin,
+      playersMax: game.playersMax == null ? null : game.playersMax + maxPlayersChange,
+      complexity: game.complexity == null
+        ? null
+        : Math.min(5, Math.max(1, Math.round((game.complexity + complexityChange) * 100) / 100))
+    };
+  }
+
+  function applyExpansionRows(imported) {
+    const previousExpansions = new Map();
+    state.games.forEach((game) => {
+      (game.expansions || []).forEach((expansion) => previousExpansions.set(expansion.id, expansion.enabled));
+    });
+    state.games.forEach((game) => { game.expansions = []; });
+    imported.forEach(({ game, expansion }) => {
+      expansion.enabled = previousExpansions.get(expansion.id) || false;
+      game.expansions.push(expansion);
+    });
+  }
+
   function activateView(viewName) {
     $$(".tab").forEach((tab) => {
       const active = tab.dataset.view === viewName;
@@ -330,6 +423,7 @@
   }
 
   function gameCard(game) {
+    const stats = getEffectiveGameStats(game);
     const cover = findArtwork(game.name, game.artworkUrl);
     const imageMarkup = cover
       ? `<img loading="lazy" src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
@@ -337,7 +431,7 @@
     return `<article class="game-card" tabindex="0" role="button" data-game="${escapeHtml(game.name)}" aria-label="View details for ${escapeHtml(game.name)}">
       <div class="cover-wrap">${imageMarkup}${game.playedBefore ? `<span class="played-badge">Played</span>` : ""}</div>
       <h3 class="game-name">${escapeHtml(game.name)}</h3>
-      <p class="game-meta">${escapeHtml(formatRange(game.playersMin, game.playersMax, " players"))} · ${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</p>
+      <p class="game-meta">${escapeHtml(formatRange(stats.playersMin, stats.playersMax, " players"))} · ${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</p>
     </article>`;
   }
 
@@ -401,9 +495,9 @@
     const sortBy = $("#sort-select").value;
     const filtered = state.games.filter((game) => !query || normalize(`${game.name} ${game.description} ${game.notes}`).includes(query));
     filtered.sort((left, right) => {
-      if (sortBy === "players") return (left.playersMin || 0) - (right.playersMin || 0) || left.name.localeCompare(right.name);
+      if (sortBy === "players") return (getEffectiveGameStats(left).playersMin || 0) - (getEffectiveGameStats(right).playersMin || 0) || left.name.localeCompare(right.name);
       if (sortBy === "time") return (left.playTimeMax || Infinity) - (right.playTimeMax || Infinity) || left.name.localeCompare(right.name);
-      if (sortBy === "complexity") return (left.complexity || Infinity) - (right.complexity || Infinity) || left.name.localeCompare(right.name);
+      if (sortBy === "complexity") return (getEffectiveGameStats(left).complexity || Infinity) - (getEffectiveGameStats(right).complexity || Infinity) || left.name.localeCompare(right.name);
       return left.name.localeCompare(right.name);
     });
     state.visibleGames = filtered;
@@ -459,6 +553,7 @@
 
   function showGame(game) {
     if (!game) return;
+    const stats = getEffectiveGameStats(game);
     const cover = findArtwork(game.name, game.artworkUrl);
     const coverMarkup = cover
       ? `<img src="${escapeHtml(cover.url)}" alt="${escapeHtml(game.name)} box art">`
@@ -470,14 +565,23 @@
         <h2 id="dialog-game-title">${escapeHtml(game.name)}</h2>
         <p id="dialog-game-description" class="description">${escapeHtml(game.description || "No description has been added yet.")}</p>
         <div class="detail-grid">
-          <div class="detail"><span>PLAYERS</span><strong>${escapeHtml(formatRange(game.playersMin, game.playersMax, ""))}</strong></div>
+          <div class="detail"><span>PLAYERS</span><strong id="dialog-players">${escapeHtml(formatRange(stats.playersMin, stats.playersMax, ""))}</strong></div>
           <div class="detail"><span>PLAY TIME</span><strong>${escapeHtml(formatRange(game.playTimeMin, game.playTimeMax, " min"))}</strong></div>
-          <div class="detail"><span>COMPLEXITY</span><strong>${game.complexity == null ? "Not listed" : `${escapeHtml(game.complexity)} / 5`}</strong></div>
+          <div class="detail"><span>COMPLEXITY</span><strong id="dialog-complexity">${stats.complexity == null ? "Not listed" : `${escapeHtml(stats.complexity)} / 5`}</strong></div>
         </div>
         <label class="played-toggle">
           <input id="played-before-toggle" type="checkbox"${game.playedBefore ? " checked" : ""}>
           <span>We’ve played this game before</span>
         </label>
+        ${(game.expansions || []).length ? `<section class="expansion-toggles" aria-labelledby="dialog-expansions-title">
+          <h3 id="dialog-expansions-title">Owned expansions</h3>
+          <p>Turn expansions on to apply their player and complexity changes.</p>
+          ${(game.expansions || []).map((expansion) => `<label class="expansion-toggle">
+            <input type="checkbox" data-expansion-id="${escapeHtml(expansion.id)}"${expansion.enabled ? " checked" : ""}>
+            <span class="expansion-toggle-copy"><strong>${escapeHtml(expansion.name)}</strong>${expansion.notes ? `<small>${escapeHtml(expansion.notes)}</small>` : ""}</span>
+            <span class="expansion-changes">${expansion.maxPlayersChange ? `${expansion.maxPlayersChange > 0 ? "+" : ""}${escapeHtml(expansion.maxPlayersChange)} players` : ""}${expansion.maxPlayersChange && expansion.complexityChange ? " · " : ""}${expansion.complexityChange ? `${expansion.complexityChange > 0 ? "+" : ""}${escapeHtml(expansion.complexityChange)} complexity` : ""}</span>
+          </label>`).join("")}
+        </section>` : ""}
         ${game.notes ? `<div class="notes-block"><span class="eyebrow">YOUR NOTES</span><p>${escapeHtml(game.notes)}</p></div>` : ""}
       </div>
     </div>`;
@@ -492,6 +596,25 @@
         console.error("Could not sync the played status.", error);
         showToast(error instanceof Error ? error.message : "Could not sync the played status.");
       }
+    });
+    $$("#dialog-content .expansion-toggle input").forEach((input) => {
+      input.addEventListener("change", async (event) => {
+        const expansion = game.expansions.find((item) => item.id === event.currentTarget.dataset.expansionId);
+        if (!expansion) return;
+        expansion.enabled = event.currentTarget.checked;
+        const updatedStats = getEffectiveGameStats(game);
+        $("#dialog-players").textContent = formatRange(updatedStats.playersMin, updatedStats.playersMax, "");
+        $("#dialog-complexity").textContent = updatedStats.complexity == null ? "Not listed" : `${updatedStats.complexity} / 5`;
+        renderCollection();
+        renderWheel();
+        try {
+          await persistCollection();
+          showToast(`${expansion.name} ${expansion.enabled ? "enabled" : "disabled"} for ${game.name}.`);
+        } catch (error) {
+          console.error("Could not sync the expansion setting.", error);
+          showToast(error instanceof Error ? error.message : "Could not sync the expansion setting.");
+        }
+      });
     });
   }
 
@@ -509,11 +632,12 @@
     const maxComplexity = readNumber("complexity-max");
     const playedFilter = $("#played-filter").value;
     state.wheelGames = state.games.filter((game) => {
-      if (minPlayers !== null && game.playersMax !== null && game.playersMax < minPlayers) return false;
-      if (maxPlayers !== null && game.playersMin !== null && game.playersMin > maxPlayers) return false;
+      const stats = getEffectiveGameStats(game);
+      if (minPlayers !== null && stats.playersMax !== null && stats.playersMax < minPlayers) return false;
+      if (maxPlayers !== null && stats.playersMin !== null && stats.playersMin > maxPlayers) return false;
       const longestPlayTime = game.playTimeMax !== null ? game.playTimeMax : game.playTimeMin;
       if (maxTime !== null && longestPlayTime !== null && longestPlayTime > maxTime) return false;
-      if (maxComplexity !== null && game.complexity !== null && game.complexity > maxComplexity) return false;
+      if (maxComplexity !== null && stats.complexity !== null && stats.complexity > maxComplexity) return false;
       if (playedFilter === "played" && !game.playedBefore) return false;
       if (playedFilter === "unplayed" && game.playedBefore) return false;
       return true;
@@ -688,6 +812,7 @@
     const busy = syncPhase === "checking" || syncPhase === "saving";
     const collectionLocked = busy || Boolean(currentUser && syncPhase !== "ready");
     $("#import-button").disabled = collectionLocked;
+    $("#expansions-button").disabled = collectionLocked;
     $("#artwork-button").disabled = collectionLocked;
 
     if (!supabaseClient) {
@@ -749,6 +874,7 @@
           if (insertError) throw insertError;
         }
 
+        await loadBundledExpansions();
         if (requestId !== authRequestId || currentUser?.id !== user.id) return false;
         syncPhase = "ready";
         updateSyncInterface();
@@ -779,7 +905,10 @@
 
   function initializeCloudSync() {
     updateSyncInterface();
-    if (!supabaseClient) return;
+    if (!supabaseClient) {
+      if (location.protocol !== "file:") loadBundledExpansions();
+      return;
+    }
 
     supabaseClient.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") {
@@ -789,12 +918,13 @@
       }
     });
 
-    supabaseClient.auth.getSession().then(({ data, error }) => {
+    supabaseClient.auth.getSession().then(async ({ data, error }) => {
       if (error) throw error;
       if (data.session && data.session.user) {
         return syncAuthenticatedUser(data.session.user);
       }
       syncPhase = "signed-out";
+      await loadBundledExpansions();
       updateSyncInterface();
       return null;
     }).catch((error) => {
@@ -875,11 +1005,11 @@
     try {
       const games = parseCsv(await file.text());
       if (!isValidGameList(games)) throw new Error("The spreadsheet does not contain a valid game list.");
-      const playedStatus = new Map(state.games
-        .filter((game) => game.playedBefore)
-        .map((game) => [normalize(game.name), true]));
+      const previousGames = new Map(state.games.map((game) => [normalize(game.name), game]));
       games.forEach((game) => {
-        game.playedBefore = playedStatus.get(normalize(game.name)) || false;
+        const previousGame = previousGames.get(normalize(game.name));
+        game.playedBefore = Boolean(previousGame && previousGame.playedBefore);
+        game.expansions = previousGame && Array.isArray(previousGame.expansions) ? previousGame.expansions : [];
       });
       state.games = games;
       await persistCollection();
@@ -891,6 +1021,43 @@
       showToast(error instanceof Error ? error.message : "Could not import that spreadsheet.");
     } finally {
       $("#csv-input").value = "";
+    }
+  }
+
+  async function importExpansionsCsv(file) {
+    if (!file) return;
+    try {
+      const imported = parseExpansionCsv(await file.text(), state.games);
+      applyExpansionRows(imported);
+      await persistCollection();
+      renderCollection();
+      renderWheel();
+      showToast(`Updated ${imported.length} expansions across your games.`);
+    } catch (error) {
+      console.error("Could not import the expansion spreadsheet.", error);
+      showToast(error instanceof Error ? error.message : "Could not import that expansion spreadsheet.");
+    } finally {
+      $("#expansions-input").value = "";
+    }
+  }
+
+  async function loadBundledExpansions() {
+    if (location.protocol === "file:") return;
+    try {
+      if (!bundledExpansionCsvPromise) {
+        bundledExpansionCsvPromise = fetch(BUNDLED_EXPANSIONS_URL).then((response) => {
+          if (!response.ok) throw new Error(`Could not load the bundled expansion spreadsheet (${response.status}).`);
+          return response.text();
+        });
+      }
+      const imported = parseExpansionCsv(await bundledExpansionCsvPromise, state.games);
+      applyExpansionRows(imported);
+      persistCollectionLocally();
+      renderCollection();
+      renderWheel();
+    } catch (error) {
+      console.error("Could not load the bundled expansion spreadsheet.", error);
+      showToast("Could not load bundled expansions. You can still use Update expansions.");
     }
   }
 
@@ -935,6 +1102,8 @@
   $("#sort-select").addEventListener("change", renderCollection);
   $("#import-button").addEventListener("click", () => $("#csv-input").click());
   $("#csv-input").addEventListener("change", (event) => importCsv(event.target.files[0]));
+  $("#expansions-button").addEventListener("click", () => $("#expansions-input").click());
+  $("#expansions-input").addEventListener("change", (event) => importExpansionsCsv(event.target.files[0]));
   $("#artwork-input").addEventListener("change", (event) => {
     if (event.target.files.length) {
       matchArtworkFromFolder(event.target.files).catch((error) => {

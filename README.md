@@ -8,7 +8,7 @@ Do not open `index.html` from the Files app on a phone. Mobile browsers restrict
 
 For phone use with GitHub Pages:
 
-1. Create a GitHub repository and upload the project files, keeping `index.html`, `styles.css`, `app.js`, `assets.js`, `collection-data.js`, `supabase-config.js`, `service-worker.js`, `manifest.webmanifest`, `favicon.svg`, and the `Game Images` folder together at the repository root.
+1. Create a GitHub repository and upload the project files, keeping `index.html`, `styles.css`, `app.js`, `assets.js`, `collection-data.js`, `Board Game Expansions(Sheet1).csv`, `supabase-config.js`, `service-worker.js`, `manifest.webmanifest`, `favicon.svg`, and the `Game Images` folder together at the repository root.
 2. In the repository, open **Settings → Pages**. Under **Build and deployment**, choose **Deploy from a branch**, select the `main` branch and `/(root)` folder, then save.
 3. When Pages finishes publishing, open its HTTPS URL in Safari on your iPhone and use **Share → Add to Home Screen**.
 
@@ -38,3 +38,5 @@ Player names, groups, wins, and recorded game results are stored in browser loca
 Open a game's details and check **We’ve played this game before** to mark it as already played without adding a session or winner. This status is stored with the library and is preserved when importing a refreshed spreadsheet.
 
 The game spinner's **Play history** filter can include all games, only games marked as played, or only games not yet marked as played.
+
+To add expansions without putting them on the shelves, use a separate CSV with the columns `Expansion Name`, `Base Game`, `Max Players Change`, `Complexity Change`, and optional `Notes`. Use one expansion per row, match `Base Game` to a game in your library, and enter numeric changes (for example, `1` for one additional player or `0.5` for added complexity). Blank expansion-name rows are ignored. The bundled `Board Game Expansions(Sheet1).csv` loads automatically from the Pages site; choose **Update expansions** to upload a replacement file. Open a base game's details to toggle each expansion; enabled changes are added to the base game's stats, spinner filters, and player counts. Re-importing the expansion file keeps each matching expansion's current on/off setting.

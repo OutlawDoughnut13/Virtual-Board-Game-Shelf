@@ -256,6 +256,15 @@ h1 em, .page-heading em { color: var(--green); }
 .detail strong { font: 600 15px var(--serif); }
 .played-toggle { display: flex; align-items: center; gap: 10px; margin-top: 21px; padding: 13px; border: 1px solid var(--line); color: var(--green-dark); background: #fbf9f2; font-size: 12px; cursor: pointer; }
 .played-toggle input { width: 17px; height: 17px; margin: 0; accent-color: var(--green); }
+.expansion-toggles { margin-top: 21px; padding-top: 16px; border-top: 1px solid var(--line); }
+.expansion-toggles h3 { margin: 0; font: 600 18px var(--serif); }
+.expansion-toggles > p { margin: 6px 0 10px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.expansion-toggle { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 9px; align-items: start; padding: 10px 0; border-top: 1px solid #e9e5db; cursor: pointer; }
+.expansion-toggle input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--green); }
+.expansion-toggle-copy { min-width: 0; }
+.expansion-toggle-copy strong { display: block; font-size: 11px; }
+.expansion-toggle-copy small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.expansion-changes { grid-column: 2; color: var(--green); font: 9px var(--mono); }
 .notes-block { margin-top: 19px; padding-top: 15px; border-top: 1px solid var(--line); }
 .notes-block p { margin: 5px 0 0; color: #5f665c; font-size: 12px; line-height: 1.6; }
 .toast { position: fixed; z-index: 10; left: 50%; bottom: 25px; max-width: calc(100% - 32px); padding: 12px 18px; color: #fffefa; background: var(--green-dark); box-shadow: 0 5px 20px #212d2580; font-size: 12px; opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .2s, transform .2s; }
